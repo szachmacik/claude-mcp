@@ -12,6 +12,7 @@ Streamable HTTP transport via uvicorn – stabilny za Traefik/Cloudflare
 """
 import json
 import os
+import re
 import httpx
 from typing import Optional
 from mcp.server.fastmcp import FastMCP
@@ -20,6 +21,11 @@ from pydantic import BaseModel, Field, ConfigDict
 COOLIFY_URL = os.environ.get("COOLIFY_URL", "").rstrip("/")
 COOLIFY_TOKEN = os.environ.get("COOLIFY_TOKEN", "")
 PORT = int(os.environ.get("PORT", 8080))
+
+# IDs and names end up in URL paths; accept only the characters Coolify/Supabase use.
+ID_PATTERN = r"^[A-Za-z0-9_-]{1,128}$"
+FUNC_PATTERN = r"^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+WORKER_PATTERN = r"^[a-z0-9][a-z0-9-]{0,62}$"
 
 mcp = FastMCP("coolify_mcp")
 
@@ -52,28 +58,28 @@ def _fmt(data) -> str:
 # ── Input models ───────────────────────────────────────────────────────────────
 class AppUUID(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
-    uuid: str = Field(..., description="Application UUID (from coolify_list_applications)")
+    uuid: str = Field(..., pattern=ID_PATTERN, description="Application UUID (from coolify_list_applications)")
 
 class ServiceUUID(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
-    uuid: str = Field(..., description="Service UUID")
+    uuid: str = Field(..., pattern=ID_PATTERN, description="Service UUID")
 
 class EnvVarInput(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
-    uuid: str = Field(..., description="Application UUID")
+    uuid: str = Field(..., pattern=ID_PATTERN, description="Application UUID")
     key: str = Field(..., description="Variable name e.g. DATABASE_URL")
     value: str = Field(..., description="Variable value")
     is_preview: bool = Field(default=False)
 
 class DeployInput(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
-    uuid: Optional[str] = Field(default=None, description="Deploy specific app by UUID")
+    uuid: Optional[str] = Field(default=None, pattern=ID_PATTERN, description="Deploy specific app by UUID")
     tag: Optional[str] = Field(default=None, description="Deploy all apps with this tag")
     force: bool = Field(default=False, description="Force rebuild without cache")
 
 class LogsInput(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
-    uuid: str = Field(..., description="Application UUID")
+    uuid: str = Field(..., pattern=ID_PATTERN, description="Application UUID")
     lines: int = Field(default=100, ge=1, le=1000)
 
 # ── Tools ──────────────────────────────────────────────────────────────────────
@@ -251,8 +257,6 @@ async def coolify_restart_service(params: ServiceUUID) -> str:
 # ══════════════════════════════════════════════════════════
 import asyncio
 import base64
-import json
-import os
 
 SUPA_URL  = "https://blgdhfcosqjzrutncbbr.supabase.co"
 SUPA_SVC  = os.environ.get("SUPABASE_SERVICE_KEY","")
@@ -284,6 +288,8 @@ async def supabase_sql(sql: str) -> str:
 @mcp.tool(name="supabase_rpc", annotations={"readOnlyHint": False})
 async def supabase_rpc(function_name: str, params: dict = {}) -> str:
     """Call a Supabase RPC function."""
+    if not re.fullmatch(FUNC_PATTERN, function_name):
+        return "Error: invalid function name"
     key = SUPA_SVC or SUPA_ANON
     async with httpx.AsyncClient(timeout=15) as c:
         r = await c.post(f"{SUPA_URL}/rest/v1/rpc/{function_name}",
@@ -427,6 +433,11 @@ async def ecosystem_audit() -> str:
 @mcp.tool(name="worker_call", annotations={"readOnlyHint": False})
 async def worker_call(worker: str, path: str = "/health", method: str = "GET", body: dict = {}) -> str:
     """Call any Cloudflare Worker endpoint. worker=name, e.g. brain-router"""
+    # The host is built from `worker` and `path`; reject anything that could move it elsewhere.
+    if not re.fullmatch(WORKER_PATTERN, worker):
+        return "Error: invalid worker name"
+    if not path.startswith("/") or path.startswith("//") or "\\" in path:
+        return "Error: path must be an absolute path on the worker"
     url = f"https://{worker}.maciej-koziej01.workers.dev{path}"
     async with httpx.AsyncClient(timeout=15) as c:
         if method.upper() == "GET":
