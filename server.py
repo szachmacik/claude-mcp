@@ -260,15 +260,15 @@ import base64
 
 SUPA_URL  = "https://blgdhfcosqjzrutncbbr.supabase.co"
 SUPA_SVC  = os.environ.get("SUPABASE_SERVICE_KEY","")
-SUPA_ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJsZ2RoZmNvc3FqenJ1dG5jYmJyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzIyMjM2OTIsImV4cCI6MjA4Nzc5OTY5Mn0.LoCU2qthc6dzHAPl6BPWmy6LLOnDMjPR6ObvBR549Lc"
+SUPA_ANON = os.environ.get("SUPABASE_ANON_KEY","")
 BRAIN_URL = "https://brain-router.maciej-koziej01.workers.dev"
-BRAIN_KEY = os.environ.get("BRAIN_KEY","holon-brain-router-2026")
+BRAIN_KEY = os.environ.get("BRAIN_KEY","")
 CM_URL    = "https://cognitive-mind.maciej-koziej01.workers.dev"
 N8N_URL   = "https://n8n-bridge.maciej-koziej01.workers.dev"
-TG_BOT    = os.environ.get("TG_BOT","8394457153:AAFZQ4eMHaiAnmwejmTfWZHI_5KSqhXgCXg")
+TG_BOT    = os.environ.get("TG_BOT","")
 TG_CHAT   = os.environ.get("TG_CHAT","8149345223")
 UPSTASH   = "https://fresh-walleye-84119.upstash.io"
-UPTOK     = os.environ.get("UPSTASH_TOKEN","gQAAAAAAAUiXAAIncDEwMjljNTI2ZGQ5OWQ0OGJlOTFmYWU2YjQ2OGI0NmIyZXAxODQxMTk")
+UPTOK     = os.environ.get("UPSTASH_TOKEN","")
 GH_TOKEN  = os.environ.get("GITHUB_TOKEN","")
 
 # ── Supabase ──────────────────────────────────────────────
@@ -276,6 +276,7 @@ GH_TOKEN  = os.environ.get("GITHUB_TOKEN","")
 async def supabase_sql(sql: str) -> str:
     """Execute SQL on Supabase. Use for queries, inserts, function calls."""
     key = SUPA_SVC or SUPA_ANON
+    if not key: return "Error: SUPABASE_SERVICE_KEY or SUPABASE_ANON_KEY not set"
     async with httpx.AsyncClient(timeout=15) as c:
         r = await c.post(f"{SUPA_URL}/rest/v1/rpc/execute_sql_with_result",
             headers={"apikey":key,"Authorization":f"Bearer {key}","Content-Type":"application/json"},
@@ -291,6 +292,7 @@ async def supabase_rpc(function_name: str, params: dict = {}) -> str:
     if not re.fullmatch(FUNC_PATTERN, function_name):
         return "Error: invalid function name"
     key = SUPA_SVC or SUPA_ANON
+    if not key: return "Error: SUPABASE_SERVICE_KEY or SUPABASE_ANON_KEY not set"
     async with httpx.AsyncClient(timeout=15) as c:
         r = await c.post(f"{SUPA_URL}/rest/v1/rpc/{function_name}",
             headers={"apikey":key,"Authorization":f"Bearer {key}","Content-Type":"application/json"},
@@ -301,6 +303,7 @@ async def supabase_rpc(function_name: str, params: dict = {}) -> str:
 @mcp.tool(name="ai_chat", annotations={"readOnlyHint": True})
 async def ai_chat(prompt: str, path: str = "reflex") -> str:
     """Chat with brain-router AI (Groq llama, ~120ms, $0). Paths: reflex/think/reason/code"""
+    if not BRAIN_KEY: return "Error: BRAIN_KEY not set"
     async with httpx.AsyncClient(timeout=20) as c:
         r = await c.post(f"{BRAIN_URL}/chat",
             headers={"Content-Type":"application/json","x-app-token":BRAIN_KEY,"x-urgency":"realtime"},
@@ -344,6 +347,7 @@ async def cognitive_mind_state(key: str) -> str:
 @mcp.tool(name="send_telegram", annotations={"readOnlyHint": False})
 async def send_telegram(message: str, parse_mode: str = "") -> str:
     """Send message to Maciej via Telegram Guardian bot."""
+    if not TG_BOT: return "Error: TG_BOT not set"
     payload = {"chat_id": TG_CHAT, "text": message}
     if parse_mode: payload["parse_mode"] = parse_mode
     async with httpx.AsyncClient(timeout=10) as c:
@@ -364,6 +368,7 @@ async def n8n_trigger(webhook: str, payload: dict = {}) -> str:
 @mcp.tool(name="redis_get", annotations={"readOnlyHint": True})
 async def redis_get(key: str) -> str:
     """Get value from Upstash Redis KV store."""
+    if not UPTOK: return "Error: UPSTASH_TOKEN not set"
     async with httpx.AsyncClient(timeout=5) as c:
         r = await c.get(f"{UPSTASH}/get/{key}", headers={"Authorization":f"Bearer {UPTOK}"})
         return r.text[:500]
@@ -371,6 +376,7 @@ async def redis_get(key: str) -> str:
 @mcp.tool(name="redis_set", annotations={"readOnlyHint": False})
 async def redis_set(key: str, value: str, ttl: int = 3600) -> str:
     """Set value in Upstash Redis with TTL (seconds)."""
+    if not UPTOK: return "Error: UPSTASH_TOKEN not set"
     async with httpx.AsyncClient(timeout=5) as c:
         r = await c.get(f"{UPSTASH}/set/{key}/{value}/EX/{ttl}", headers={"Authorization":f"Bearer {UPTOK}"})
         return r.text[:100]
